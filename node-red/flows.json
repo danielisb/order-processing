@@ -1,0 +1,438 @@
+[
+  {
+    "id": "a000000000000001",
+    "type": "tab",
+    "label": "Order Approval",
+    "disabled": false,
+    "info": "Fetch order details from the API, validate the data, then evaluate approval rules."
+  },
+  {
+    "id": "http-in",
+    "type": "http in",
+    "z": "a000000000000001",
+    "name": "POST /evaluate-order",
+    "x": 140,
+    "y": 100,
+    "wires": [
+      [
+        "request"
+      ]
+    ],
+    "url": "/evaluate-order",
+    "method": "post",
+    "upload": false,
+    "swaggerDoc": ""
+  },
+  {
+    "id": "request",
+    "type": "function",
+    "z": "a000000000000001",
+    "name": "Validate ID & build GET",
+    "x": 370,
+    "y": 100,
+    "wires": [
+      [
+        "get"
+      ],
+      [
+        "reply"
+      ]
+    ],
+    "func": "const id = msg.payload && msg.payload.orderId;\nif (!Number.isSafeInteger(id) || id <= 0 || id > 2147483647) {\n    msg.statusCode = 400;\n    msg.payload = { orderId: null, decision: null, reason: \"A positive integer orderId is required\" };\n    return [null, msg];\n}\nmsg.orderId = id;\nconst base = (env.get(\"ORDER_API_BASE_URL\") || \"http://127.0.0.1:5080\").replace(/\\/+$/, \"\");\nmsg.url = base + \"/api/orders/\" + id;\nmsg.requestTimeout = 5000;\nmsg.headers = { Accept: \"application/json\" };\ndelete msg.payload;\nreturn [msg, null];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "get",
+    "type": "http request",
+    "z": "a000000000000001",
+    "name": "GET order details",
+    "x": 610,
+    "y": 100,
+    "wires": [
+      [
+        "http-status"
+      ]
+    ],
+    "method": "GET",
+    "ret": "txt",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": []
+  },
+  {
+    "id": "http-status",
+    "type": "switch",
+    "z": "a000000000000001",
+    "name": "API returned 200?",
+    "x": 850,
+    "y": 100,
+    "wires": [
+      [
+        "validate"
+      ],
+      [
+        "upstream-error"
+      ]
+    ],
+    "property": "statusCode",
+    "propertyType": "msg",
+    "rules": [
+      {
+        "t": "eq",
+        "v": "200",
+        "vt": "num"
+      },
+      {
+        "t": "else"
+      }
+    ],
+    "checkall": "false",
+    "repair": false,
+    "outputs": 2
+  },
+  {
+    "id": "validate",
+    "type": "function",
+    "z": "a000000000000001",
+    "name": "Validate order data",
+    "x": 1080,
+    "y": 100,
+    "wires": [
+      [
+        "valid-switch"
+      ],
+      [
+        "reply"
+      ]
+    ],
+    "func": "let order;\ntry {\n    order = JSON.parse(msg.payload);\n} catch (err) {\n    msg.statusCode = 502;\n    msg.payload = { orderId: msg.orderId, decision: null, reason: \"Order API returned invalid JSON\" };\n    return [null, msg];\n}\nmsg.amount = order && order.amount;\nmsg.valid = !!order && order.id === msg.orderId &&\n    Number.isInteger(order.customerId) && order.customerId > 0 &&\n    typeof order.customerName === \"string\" && order.customerName.trim().length > 0 &&\n    [\"Regular\", \"Preferred\"].includes(order.customerType) &&\n    Array.isArray(order.items) && order.items.length > 0 &&\n    order.items.every(i => i && i.orderId === msg.orderId &&\n        typeof i.productName === \"string\" && i.productName.trim().length > 0 &&\n        Number.isInteger(i.quantity) && i.quantity > 0 &&\n        typeof i.unitPrice === \"number\" && Number.isFinite(i.unitPrice) && i.unitPrice > 0) &&\n    typeof msg.amount === \"number\" && Number.isFinite(msg.amount);\nreturn [msg, null];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "valid-switch",
+    "type": "switch",
+    "z": "a000000000000001",
+    "name": "Valid order data?",
+    "x": 1080,
+    "y": 200,
+    "wires": [
+      [
+        "amount"
+      ],
+      [
+        "reject"
+      ]
+    ],
+    "property": "valid",
+    "propertyType": "msg",
+    "rules": [
+      {
+        "t": "true"
+      },
+      {
+        "t": "else"
+      }
+    ],
+    "checkall": "false",
+    "repair": false,
+    "outputs": 2
+  },
+  {
+    "id": "amount",
+    "type": "switch",
+    "z": "a000000000000001",
+    "name": "Amount thresholds",
+    "x": 830,
+    "y": 300,
+    "wires": [
+      [
+        "reject"
+      ],
+      [
+        "manual"
+      ],
+      [
+        "approve"
+      ]
+    ],
+    "property": "amount",
+    "propertyType": "msg",
+    "rules": [
+      {
+        "t": "lte",
+        "v": "0",
+        "vt": "num"
+      },
+      {
+        "t": "gt",
+        "v": "5000",
+        "vt": "num"
+      },
+      {
+        "t": "else"
+      }
+    ],
+    "checkall": "false",
+    "repair": false,
+    "outputs": 3
+  },
+  {
+    "id": "reject",
+    "type": "change",
+    "z": "a000000000000001",
+    "name": "Rejected",
+    "x": 1090,
+    "y": 280,
+    "wires": [
+      [
+        "format"
+      ]
+    ],
+    "rules": [
+      {
+        "t": "set",
+        "p": "decision",
+        "pt": "msg",
+        "to": "Rejected",
+        "tot": "str"
+      },
+      {
+        "t": "set",
+        "p": "reason",
+        "pt": "msg",
+        "to": "Invalid order data or non-positive amount",
+        "tot": "str"
+      }
+    ],
+    "action": "",
+    "property": "",
+    "from": "",
+    "to": "",
+    "reg": false
+  },
+  {
+    "id": "manual",
+    "type": "change",
+    "z": "a000000000000001",
+    "name": "RequiresApproval",
+    "x": 1090,
+    "y": 340,
+    "wires": [
+      [
+        "format"
+      ]
+    ],
+    "rules": [
+      {
+        "t": "set",
+        "p": "decision",
+        "pt": "msg",
+        "to": "RequiresApproval",
+        "tot": "str"
+      },
+      {
+        "t": "set",
+        "p": "reason",
+        "pt": "msg",
+        "to": "Amount exceeds 5000",
+        "tot": "str"
+      }
+    ],
+    "action": "",
+    "property": "",
+    "from": "",
+    "to": "",
+    "reg": false
+  },
+  {
+    "id": "approve",
+    "type": "change",
+    "z": "a000000000000001",
+    "name": "Approved",
+    "x": 1090,
+    "y": 400,
+    "wires": [
+      [
+        "format"
+      ]
+    ],
+    "rules": [
+      {
+        "t": "set",
+        "p": "decision",
+        "pt": "msg",
+        "to": "Approved",
+        "tot": "str"
+      },
+      {
+        "t": "set",
+        "p": "reason",
+        "pt": "msg",
+        "to": "Valid amount is within the automatic approval limit",
+        "tot": "str"
+      }
+    ],
+    "action": "",
+    "property": "",
+    "from": "",
+    "to": "",
+    "reg": false
+  },
+  {
+    "id": "format",
+    "type": "function",
+    "z": "a000000000000001",
+    "name": "Build decision JSON",
+    "x": 1340,
+    "y": 340,
+    "wires": [
+      [
+        "reply"
+      ]
+    ],
+    "func": "msg.statusCode = 200;\nmsg.payload = { orderId: msg.orderId, decision: msg.decision, reason: msg.reason };\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "upstream-error",
+    "type": "function",
+    "z": "a000000000000001",
+    "name": "Handle API failure",
+    "x": 610,
+    "y": 500,
+    "wires": [
+      [
+        "reply"
+      ]
+    ],
+    "func": "const missing = msg.statusCode === 404;\nmsg.statusCode = missing ? 404 : 502;\nmsg.payload = {\n    orderId: msg.orderId,\n    decision: null,\n    reason: missing ? \"Order not found\" : \"Could not retrieve order details from the API\"\n};\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "catch",
+    "type": "catch",
+    "z": "a000000000000001",
+    "name": "Catch unexpected errors",
+    "x": 140,
+    "y": 500,
+    "wires": [
+      [
+        "unexpected"
+      ]
+    ],
+    "scope": [
+      "request",
+      "validate",
+      "format",
+      "upstream-error"
+    ],
+    "uncaught": false
+  },
+  {
+    "id": "unexpected",
+    "type": "function",
+    "z": "a000000000000001",
+    "name": "Build error JSON",
+    "x": 370,
+    "y": 500,
+    "wires": [
+      [
+        "reply"
+      ]
+    ],
+    "func": "msg.statusCode = 502;\nmsg.payload = { orderId: msg.orderId || null, decision: null, reason: \"Unexpected workflow error\" };\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "reply",
+    "type": "function",
+    "z": "a000000000000001",
+    "name": "Set response headers",
+    "x": 1340,
+    "y": 500,
+    "wires": [
+      [
+        "http-out"
+      ]
+    ],
+    "func": "msg.headers = { \"Content-Type\": \"application/json\" };\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "http-out",
+    "type": "http response",
+    "z": "a000000000000001",
+    "name": "Return JSON",
+    "x": 1550,
+    "y": 500,
+    "wires": [],
+    "statusCode": "",
+    "headers": {}
+  },
+  {
+    "id": "comment1",
+    "type": "comment",
+    "z": "a000000000000001",
+    "name": "1. Receive ID and fetch authoritative order data",
+    "x": 340,
+    "y": 40,
+    "wires": [],
+    "info": ""
+  },
+  {
+    "id": "comment2",
+    "type": "comment",
+    "z": "a000000000000001",
+    "name": "2. Validate and evaluate rules",
+    "x": 1050,
+    "y": 40,
+    "wires": [],
+    "info": ""
+  },
+  {
+    "id": "comment3",
+    "type": "comment",
+    "z": "a000000000000001",
+    "name": "3. Return decision or integration error",
+    "x": 1330,
+    "y": 450,
+    "wires": [],
+    "info": ""
+  }
+]
